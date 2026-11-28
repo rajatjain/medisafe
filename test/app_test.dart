@@ -11,7 +11,6 @@ import 'package:medisafe/services/drive_backup.dart';
 import 'package:medisafe/services/local_store.dart';
 import 'package:medisafe/services/medicine_catalog.dart';
 import 'package:medisafe/ui/design.dart';
-import 'package:medisafe/ui/dose_views.dart';
 import 'package:medisafe/ui/medicine_editor.dart';
 import 'package:medisafe/ui/settings.dart';
 
@@ -45,7 +44,9 @@ class _MemoryStore extends LocalStore {
 }
 
 class _TestDrive extends DriveBackup {
-  _TestDrive(this.backup);
+  _TestDrive(this.backup, {this.firstLookupEmpty = false});
+
+  final bool firstLookupEmpty;
 
   final Snapshot backup;
   final calls = <String>[];
@@ -70,7 +71,9 @@ class _TestDrive extends DriveBackup {
   @override
   Future<Snapshot?> download(String? expectedEmail) async {
     expect(expectedEmail, email);
+    final first = !calls.contains('download');
     calls.add('download');
+    if (firstLookupEmpty && first) return null;
     return backup;
   }
 }
@@ -103,26 +106,68 @@ void main() {
     }
   });
 
-  testWidgets('Today shows the featured dose once', (tester) async {
-    final medicine = Medicine(
-      id: 'featured',
-      name: 'Test reminder',
+  testWidgets('Today unlocks each dose 30 minutes before its own time', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await tester.binding.setSurfaceSize(const Size(430, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var now = DateTime(2026, 11, 28, 7, 59, 59);
+    Medicine medicine(String name, int minutes) => Medicine(
+      id: name,
+      name: name,
       strength: '',
       instructions: '',
       frequency: Frequency.daily,
       interval: 1,
       weekdays: {},
-      times: [const ReminderTime(8 * 60, '1')],
-      startDate: dayOnly(DateTime.now()),
+      times: [ReminderTime(minutes, '1 tablet')],
+      startDate: dayOnly(now),
       end: ScheduleEnd.ongoing,
     );
-    final controller = AppController()
-      ..snapshot = Snapshot(medicines: [medicine]);
-    await tester.pumpWidget(MaterialApp(home: TodayView(controller)));
-    expect(find.text('Next dose'), findsOneWidget);
-    expect(find.text('Test reminder'), findsOneWidget);
+    final store = _MemoryStore()
+      ..saved = Snapshot(
+        medicines: [
+          medicine('A', 500),
+          medicine('B', 510),
+          medicine('C', 510),
+          medicine('D', 780),
+          medicine('E', 1080),
+        ],
+      );
+    final controller = AppController(store: store, now: () => now);
+    await tester.pumpWidget(MedisafeApp(controller: controller));
+    await tester.pumpAndSettle();
     expect(find.text('Mark taken'), findsOneWidget);
-    expect(find.text('Today’s schedule'), findsNothing);
+    final second = controller.today.firstWhere(
+      (dose) => dose.medicine.id == 'B',
+    );
+    await expectLater(
+      controller.setDose(second, DoseStatus.taken),
+      throwsFormatException,
+    );
+
+    now = DateTime(2026, 11, 28, 8);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Mark taken'), findsNWidgets(3));
+    expect(find.text('Skip'), findsNWidgets(3));
+    expect(find.textContaining('Actions available at'), findsNWidgets(2));
+
+    final row = find.ancestor(
+      of: find.text('B'),
+      matching: find.byType(SectionCard),
+    );
+    await tester.tap(
+      find.descendant(of: row, matching: find.text('Mark taken')),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.snapshot.entries.keys, [second.id]);
+    expect(find.text('Mark taken'), findsNWidgets(2));
+    expect(find.text('Recorded'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('shows medicine suggestions while Android composes a word', (
@@ -217,7 +262,10 @@ void main() {
       startDate: DateTime.utc(2026, 11, 11),
       end: ScheduleEnd.ongoing,
     );
-    final drive = _TestDrive(Snapshot(medicines: [medicine]));
+    final drive = _TestDrive(
+      Snapshot(medicines: [medicine]),
+      firstLookupEmpty: true,
+    );
     final store = _MemoryStore();
     await tester.pumpWidget(
       MedisafeApp(
@@ -228,7 +276,7 @@ void main() {
     expect(find.byTooltip('Google account'), findsNothing);
     await tester.tap(find.text('Continue with Google'));
     await tester.pumpAndSettle();
-    expect(drive.calls, ['connect', 'download']);
+    expect(drive.calls, ['connect', 'download', 'download']);
     expect(find.text('Restore this backup?'), findsOneWidget);
     expect(store.saved.medicines, isEmpty);
     await tester.tap(find.text('Restore'));
@@ -249,6 +297,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Connected account'), findsOneWidget);
     expect(find.text(drive.displayName!), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      MedisafeApp(
+        controller: AppController(store: store, drive: drive),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Restore this backup?'), findsNothing);
+    expect(drive.calls, ['connect', 'download', 'download']);
     await tester.pumpWidget(const SizedBox.shrink());
     debugDefaultTargetPlatformOverride = null;
   });

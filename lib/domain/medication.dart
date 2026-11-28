@@ -165,6 +165,9 @@ class ScheduledDose {
   final DateTime day;
   final ReminderTime time;
 
+  DateTime get actionsAvailableAt =>
+      scheduledAt.subtract(const Duration(minutes: 30));
+
   String get id => '${medicine.id}/${dayKey(day)}/${time.minutes}';
   DateTime get scheduledAt => DateTime(
     day.year,

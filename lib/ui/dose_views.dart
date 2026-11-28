@@ -34,12 +34,21 @@ class TodayView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final doses = controller.today;
+    final now = controller.now();
+    final doses = controller.snapshot.dosesOn(now);
     final entries = controller.snapshot.entries;
-    final pending = doses
-        .where((dose) => !entries.containsKey(dose.id))
-        .firstOrNull;
-    final otherDoses = doses.where((dose) => dose.id != pending?.id);
+    final active = <ScheduledDose>[];
+    final upcoming = <ScheduledDose>[];
+    final recorded = <ScheduledDose>[];
+    for (final dose in doses) {
+      if (entries.containsKey(dose.id)) {
+        recorded.add(dose);
+      } else if (now.isBefore(dose.actionsAvailableAt)) {
+        upcoming.add(dose);
+      } else {
+        active.add(dose);
+      }
+    }
     final count = doses
         .where((dose) => entries[dose.id]?.status == DoseStatus.taken)
         .length;
@@ -47,38 +56,36 @@ class TodayView extends StatelessWidget {
       children: [
         PageTitle(
           'Today’s doses',
-          eyebrow: MaterialLocalizations.of(
-            context,
-          ).formatFullDate(DateTime.now()),
+          eyebrow: MaterialLocalizations.of(context).formatFullDate(now),
           subtitle: '$count of ${doses.length} taken · Local time',
         ),
         if (doses.isEmpty)
           const SectionCard(child: Text('No doses scheduled today.')),
-        if (pending != null) _DoseCard(controller, pending, featured: true),
-        if (otherDoses.isNotEmpty) ...[
-          Text(
-            pending == null ? 'Today’s schedule' : 'Other doses',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          for (final dose in otherDoses)
-            _DoseCard(controller, dose, featured: false),
-        ],
+        for (final (title, group) in [
+          ('Active reminders', active),
+          ('Upcoming', upcoming),
+          ('Recorded', recorded),
+        ])
+          if (group.isNotEmpty) ...[
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            for (final dose in group) _DoseCard(controller, dose, now: now),
+          ],
       ],
     );
   }
 }
 
 class _DoseCard extends StatelessWidget {
-  const _DoseCard(this.controller, this.dose, {required this.featured});
+  const _DoseCard(this.controller, this.dose, {required this.now});
 
   final AppController controller;
   final ScheduledDose dose;
-  final bool featured;
+  final DateTime now;
 
   Future<void> _snooze(BuildContext context) async {
     final choices = ReminderPolicy.snoozeOptions(
       dose.scheduledAt,
-      DateTime.now(),
+      controller.now(),
     );
     final minutes = await showModalBottomSheet<int>(
       context: context,
@@ -132,102 +139,76 @@ class _DoseCard extends StatelessWidget {
     final theme = Theme.of(context);
     final entry = controller.snapshot.entries[dose.id];
     final snooze = controller.snoozes[dose.id];
-    final now = DateTime.now();
+    final active = entry == null && !now.isBefore(dose.actionsAvailableAt);
     final canSnooze =
         controller.reminders.supported &&
         !now.isBefore(dose.scheduledAt) &&
         ReminderPolicy.snoozeOptions(dose.scheduledAt, now).isNotEmpty;
-    final slot = snooze?.toLocal();
-    final time = clockLabel(
-      context,
-      slot == null ? dose.time.minutes : slot.hour * 60 + slot.minute,
-    );
+    final unlock = dose.actionsAvailableAt;
     return SectionCard(
-      highlight: featured,
+      highlight: active,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (featured) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  snooze == null ? 'Next dose' : 'Snoozed',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: theme.colorScheme.onPrimaryContainer,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                StatusPill(time),
-              ],
-            ),
-            const SizedBox(height: Space.md),
-          ],
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              LeadingIcon(
-                entry?.status == DoseStatus.taken
-                    ? Icons.check_rounded
-                    : Icons.medication_outlined,
-              ),
-              const SizedBox(width: Space.md),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      dose.medicine.label,
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    Text(
-                      featured
-                          ? 'Dose · ${dose.time.quantity}'
-                          : '${clockLabel(context, dose.time.minutes)} · ${dose.time.quantity}',
-                    ),
-                    if (featured && dose.medicine.instructions.isNotEmpty)
-                      Text(dose.medicine.instructions),
-                    if (entry?.takenAt != null)
-                      Text('Taken ${timestamp(context, entry!.takenAt!)}'),
-                  ],
+                child: Text(
+                  dose.medicine.label,
+                  style: theme.textTheme.titleMedium,
                 ),
               ),
-              if (!featured) ...[
-                const SizedBox(width: Space.sm),
-                StatusPill(
-                  entry != null
-                      ? statusLabel(entry.status)
-                      : snooze == null
-                      ? 'Upcoming'
-                      : 'Snoozed',
-                  warning: entry?.status == DoseStatus.missed,
-                  complete: entry?.status == DoseStatus.taken,
-                ),
-              ],
+              const SizedBox(width: Space.sm),
+              StatusPill(clockLabel(context, dose.time.minutes)),
             ],
           ),
-          if (featured && entry == null) ...[
+          if (!active) Text('Dose · ${dose.time.quantity}'),
+          if (active && dose.medicine.instructions.isNotEmpty)
+            Text(dose.medicine.instructions),
+          if (entry != null)
+            Text(
+              entry.takenAt == null
+                  ? statusLabel(entry.status)
+                  : 'Taken ${timestamp(context, entry.takenAt!)}',
+            )
+          else if (!active)
+            Text(
+              'Actions available at ${clockLabel(context, unlock.hour * 60 + unlock.minute)}',
+            )
+          else if (snooze != null)
+            Text('Snoozed until ${timestamp(context, snooze)}'),
+          if (active) ...[
             const SizedBox(height: Space.md),
-            AppActions(
+            OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              spacing: Space.sm,
+              overflowSpacing: Space.sm,
+              overflowAlignment: OverflowBarAlignment.start,
               children: [
-                FilledButton.icon(
-                  onPressed: () => runAction(
-                    context,
-                    () => controller.setDose(dose, DoseStatus.taken),
-                  ),
-                  icon: const Icon(Icons.check_rounded, size: 18),
-                  label: const Text('Mark taken'),
-                ),
-                OutlinedButton(
-                  onPressed: canSnooze ? () => _snooze(context) : null,
-                  child: const Text('Snooze'),
-                ),
-                TextButton(
-                  onPressed: () => runAction(
-                    context,
-                    () => controller.setDose(dose, DoseStatus.skipped),
-                  ),
-                  child: const Text('Skip'),
+                Text(dose.time.quantity),
+                AppActions(
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => runAction(
+                        context,
+                        () => controller.setDose(dose, DoseStatus.taken),
+                      ),
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: const Text('Mark taken'),
+                    ),
+                    if (canSnooze)
+                      OutlinedButton(
+                        onPressed: () => _snooze(context),
+                        child: const Text('Snooze'),
+                      ),
+                    TextButton(
+                      onPressed: () => runAction(
+                        context,
+                        () => controller.setDose(dose, DoseStatus.skipped),
+                      ),
+                      child: const Text('Skip'),
+                    ),
+                  ],
                 ),
               ],
             ),

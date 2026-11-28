@@ -62,7 +62,7 @@ class DriveBackup {
       } on GoogleSignInException catch (error) {
         if (error.code == GoogleSignInExceptionCode.canceled) {
           throw const BackupException(
-            'Google connection canceled. Try again from Google Drive settings.',
+            'Google sign-in didn’t finish. If this keeps happening, check the Google sign-in configuration for this build.',
           );
         }
         rethrow;

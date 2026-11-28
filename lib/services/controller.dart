@@ -15,6 +15,7 @@ class AppController extends ChangeNotifier {
   static const _launcherIcon = MethodChannel('medisafe/launcher_icon');
 
   AppController({
+    this.now = DateTime.now,
     LocalStore? store,
     DriveBackup? drive,
     MedicineCatalog? catalog,
@@ -22,6 +23,7 @@ class AppController extends ChangeNotifier {
        drive = drive ?? DriveBackup(),
        catalog = catalog ?? MedicineCatalog();
 
+  final DateTime Function() now;
   final LocalStore _store;
   final reminders = const ReminderGateway();
   final DriveBackup drive;
@@ -33,7 +35,7 @@ class AppController extends ChangeNotifier {
   String? reminderError;
   Future<void> _tail = Future.value();
 
-  List<ScheduledDose> get today => snapshot.dosesOn(DateTime.now());
+  List<ScheduledDose> get today => snapshot.dosesOn(now());
 
   bool get shouldOfferDrive =>
       drive.configured &&
@@ -167,16 +169,19 @@ class AppController extends ChangeNotifier {
 
   Future<void> setDose(ScheduledDose dose, DoseStatus status) =>
       _update((data) {
-        final now = DateTime.now();
+        final recorded = now();
+        if (recorded.isBefore(dose.actionsAvailableAt)) {
+          throw const FormatException('This dose is still upcoming.');
+        }
         data.entries[dose.id] = DoseEntry(
           id: dose.id,
           medicineId: dose.medicine.id,
           label: dose.medicine.label,
           quantity: dose.time.quantity,
           status: status,
-          recordedAt: now,
+          recordedAt: recorded,
           scheduledAt: dose.scheduledAt,
-          takenAt: status == DoseStatus.taken ? now : null,
+          takenAt: status == DoseStatus.taken ? recorded : null,
         );
       });
 

@@ -49,7 +49,18 @@ class _MedisafeAppState extends State<MedisafeApp> with WidgetsBindingObserver {
 
   void _startTimer() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(minutes: 1), (_) => _refresh());
+    final now = widget.controller.now();
+    final remaining =
+        const Duration(minutes: 1) -
+        Duration(
+          seconds: now.second,
+          milliseconds: now.millisecond,
+          microseconds: now.microsecond,
+        );
+    _timer = Timer(remaining, () {
+      _startTimer();
+      unawaited(_refresh());
+    });
   }
 
   Future<void> _refresh() async {
@@ -154,8 +165,8 @@ class _HomeState extends State<_Home> {
       builder: (context) => AlertDialog(
         title: const Text('Back up with Google Drive'),
         content: const Text(
-          'Keep a copy of your medicines, schedules, and dose history in '
-          'the app’s private Drive folder. You can use $appName offline.',
+          'Connect to check for an existing backup and keep a copy of '
+          'your medicines and dose history. You can use $appName offline.',
         ),
         actions: [
           TextButton(

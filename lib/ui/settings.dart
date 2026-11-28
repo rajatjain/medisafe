@@ -222,18 +222,21 @@ class _DriveSettingsState extends State<DriveSettings> {
 
   Future<void> _connect() async {
     await widget.controller.connectDrive();
-    if (mounted) await _restore(quietIfMissing: true);
+    if (mounted && widget.connectOnOpen) await _restore(firstRun: true);
   }
 
-  Future<void> _restore({bool quietIfMissing = false}) async {
-    final backup = await widget.controller.previewRestore();
+  Future<void> _restore({bool firstRun = false}) async {
+    var backup = await widget.controller.previewRestore();
+    if (firstRun && mounted && backup == null) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted) return;
+      backup = await widget.controller.previewRestore();
+    }
     if (!mounted) return;
     if (backup == null) {
-      if (!quietIfMissing) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('No backup found.')));
-      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('No backup found.')));
       return;
     }
     final data = widget.controller.snapshot;
@@ -379,6 +382,12 @@ class _DriveSettingsState extends State<DriveSettings> {
                         ],
                       ),
                     ],
+                    if (_busy &&
+                        widget.connectOnOpen &&
+                        snapshot.backupAccount != null)
+                      const Text(
+                        'Checking Google Drive for an existing backup…',
+                      ),
                     if (_busy) const LinearProgressIndicator(),
                   ],
                 ),
